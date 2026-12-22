@@ -1,0 +1,6 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: hackathon-12
+  labels:
+    app.kubernetes.io/part-of: hackathon-12
