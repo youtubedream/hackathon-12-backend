@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - api.yaml
+  - cloudflared.yaml
 # CI (.github/workflows/build.yaml) updates newTag on each build.
 images:
   - name: ghcr.io/youtubedream/hackathon-12-backend
