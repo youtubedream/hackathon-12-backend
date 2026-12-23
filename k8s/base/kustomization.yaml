@@ -7,4 +7,4 @@ resources:
 # CI (.github/workflows/build.yaml) updates newTag on each build.
 images:
   - name: ghcr.io/youtubedream/hackathon-12-backend
-    newTag: sha-a6432f6c7f269317ac0d1c9e374af46f6e3054cd
+    newTag: sha-48c1f7033f38c6b2dd53150d07bd5c8fff0b9daf
