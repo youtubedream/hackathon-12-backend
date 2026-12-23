@@ -191,16 +191,24 @@ impl Topology {
         paths
     }
 
+    pub fn routes_for(&self, router: &str) -> BTreeMap<Ipv4Addr, Ipv4Addr> {
+        let mut result = BTreeMap::new();
+        for (id, (via, distance)) in self.hops(router) {
+            if distance > 1
+                && !self.routers.contains_key(&id)
+                && let Some((nic, _)) = self.neighbors(&id).next()
+            {
+                result.insert(nic.address, via);
+            }
+        }
+        result
+    }
+
     pub fn routes(&self) -> BTreeMap<(String, Ipv4Addr), Ipv4Addr> {
         let mut result = BTreeMap::new();
         for router in self.routers.keys() {
-            for (id, (via, distance)) in self.hops(router) {
-                if distance > 1
-                    && !self.routers.contains_key(&id)
-                    && let Some((nic, _)) = self.neighbors(&id).next()
-                {
-                    result.insert((router.clone(), nic.address), via);
-                }
+            for (addr, via) in self.routes_for(router) {
+                result.insert((router.clone(), addr), via);
             }
         }
         result

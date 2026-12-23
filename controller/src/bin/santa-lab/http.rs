@@ -1,5 +1,29 @@
 use serde::{Deserialize, Serialize};
-use std::io;
+use std::{
+    io::{self, Read},
+    net::TcpStream,
+    time::Duration,
+};
+
+pub fn receive(
+    stream: &mut TcpStream,
+    mut handle: impl FnMut(&[u8]) -> io::Result<bool>,
+) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    let mut data = [0; 2048];
+    let mut size = 0;
+    while size < data.len() {
+        let n = stream.read(&mut data[size..])?;
+        if n == 0 {
+            break;
+        }
+        size += n;
+        if handle(&data[..size])? {
+            return Ok(());
+        }
+    }
+    Err(io::Error::other("incomplete or oversized HTTP message"))
+}
 
 pub fn letter(wish: &str) -> Vec<u8> {
     let body = serde_json::json!({ "wish": wish }).to_string();

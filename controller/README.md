@@ -76,6 +76,18 @@ kubectl -n "$LAB_NAMESPACE" logs "lab-$uid-lab"
 
 配送成功後は同じ子ども、宛先、希望のままつなぎ直しても再送しません。成功記録の保存前に失敗した場合は再送される可能性があります。子どもの削除や希望・宛先の変更でその子の記録とPCAPを消去します。構成はNetworkLabに残りますが、配送記録とPCAPはPod内の `emptyDir` に保存されるため、Podを作り直すと失われます。実習終了時は必要なPCAPを退避してから `kubectl delete -f example.yaml` を実行します。
 
+## ノードの実装
+
+Pod内で動く `santa-lab` は、各ノードのnetnsと `Box<dyn Node>` を [RunningNode](src/bin/santa-lab/nodes/mod.rs) にまとめて管理します。[lab.rs](src/bin/santa-lab/lab.rs) が構成の差分と配線を扱い、[runtime.rs](src/bin/santa-lab/runtime.rs) がnetns、プロセス、パケットキャプチャの共通処理を提供します。
+
+| 実装 | 担当 |
+| --- | --- |
+| [child.rs](src/bin/santa-lab/nodes/child.rs) | 手紙の送信、プレゼントの確認、配送記録とPCAPの管理 |
+| [api.rs](src/bin/santa-lab/nodes/api.rs) | HTTPの待ち受けと応答、ポート変更時のプロセス交代、死活監視 |
+| [router.rs](src/bin/santa-lab/nodes/router.rs) | インターフェースごとのIPv4転送と経路の更新 |
+
+[Node trait](src/bin/santa-lab/nodes/mod.rs) の `matches` で同じIDのノードを再利用できるか判定します。役割が変わった場合は古い配線を外してノードを作り直します。配線変更を `connected` と `disconnected` で通知し、全ノードの `configure` が成功してから `on_ready` で通信を開始します。`healthy` で常駐プロセスの状態を確認します。ノードが管理対象から外れると、Rustの `Drop` によりプロセスを終了してからnetnsを解放します。
+
 ## 開発とテスト
 
 ```sh
@@ -87,7 +99,7 @@ sh tests/docker.sh
 sh tests/live.sh
 ```
 
-Dockerテストは外部ネットワークを切り離したコンテナを使います。`docker.sh` は転送の停止・再開と実通信を確認します。`live.sh` は実行中にノードを追加、接続、切断、削除し、元のnetnsのPIDと配送回数を確認します。ローカルでは `./target/debug/santa-controller file ./topology.json add router north` のように同じ操作でJSONを編集できます。コンテナに渡すときはファイルの親ディレクトリを `/etc/santa` に読み取り専用でマウントします。
+Dockerテストは外部ネットワークを切り離したコンテナを使います。`docker.sh` は転送の停止・再開と実通信を確認します。`live.sh` は実行中にノードを追加、接続、切断、削除し、元のnetnsのPIDと配送回数を確認します。APIのポート変更、同じIDでの役割変更、転送の切り替えも検証します。ローカルでは `./target/debug/santa-controller file ./topology.json add router north` のように同じ操作でJSONを編集できます。コンテナに渡すときはファイルの親ディレクトリを `/etc/santa` に読み取り専用でマウントします。
 
 型を変更した場合は次の定義を再生成します。
 
