@@ -8,6 +8,18 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked --bin santa-controller && \
     cp target/release/santa-controller /usr/local/bin/
 
+# The game (Stanter net) is built from a pinned commit of the frontend repository
+# into one self-contained HTML file. Bump GAME_REF to ship a newer game.
+FROM node:22-bookworm-slim AS game
+ARG GAME_REPO=https://github.com/youtubedream/hackathon-12.git
+ARG GAME_REF=f014424d867cce8a4594d7da877bfbdc8034ac69
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init -q /game && git -C /game fetch -q --depth 1 "$GAME_REPO" "$GAME_REF" \
+    && git -C /game checkout -q FETCH_HEAD
+WORKDIR /game/santa-network
+RUN mkdir /out && node build.cjs /out/index.html
+
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -22,6 +34,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
+COPY --from=game /out/index.html ./public/index.html
 COPY --from=lab-client /usr/local/bin/santa-controller /usr/local/bin/
 COPY controller/src/topology.json /opt/santa/default.json
 ENV CONTROLLER_BIN=/usr/local/bin/santa-controller

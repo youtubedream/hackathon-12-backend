@@ -119,6 +119,7 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
       headers: { Cookie: start.headers.get("set-cookie")!.split(";")[0] },
     });
     assert.equal(response.status, status);
+    if (status === 303) assert.equal(response.headers.get("location"), "/");
     return response.headers.getSetCookie().find(v => v.startsWith("__Host-lab="))?.split(";")[0];
   }
   const alice = (await login())!;
