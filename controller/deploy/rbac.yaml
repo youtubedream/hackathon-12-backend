@@ -41,6 +41,13 @@ rules:
   - apiGroups: ["network.santa.dev"]
     resources: ["networklabs"]
     verbs: ["get", "create", "update", "delete"]
+  # Read-only, to return packet reports from the player's own lab pod log.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

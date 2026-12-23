@@ -83,6 +83,7 @@ export function labRoutes(login: ReturnType<typeof auth>) {
   }
   lab.post("/", json("create"));
   lab.get("/", (c) => run(c, "show"));
+  lab.get("/report", (c) => run(c, "report"));
   lab.delete("/", (c) => run(c, "delete"));
   lab.put("/topology", json("replace"));
   lab.post("/nodes", json("addNode"));

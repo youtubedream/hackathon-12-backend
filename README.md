@@ -64,12 +64,44 @@ const state = await (await lab("")).json();
 | --- | --- | --- |
 | POST | `/api/lab` | 実習を作成。本文なし、または `{}` で3台のデモ構成。`{"topology":{}}` で空の構成 |
 | GET | `/api/lab` | 自分の実習の名前、構成、リソースバージョン、コントローラーの状態を取得 |
+| GET | `/api/lab/report` | 子どもごとの配送結果と、実際に流れたパケットの記録を取得(下記) |
 | POST | `/api/lab/nodes` | ノードを追加。`router` は `ipv4Forwarding` を省略すると有効 |
 | DELETE | `/api/lab/nodes/:id` | ノードと関連するリンクを削除 |
 | POST | `/api/lab/links` | 2台を接続。IPとインターフェース名を自動割り当て |
 | DELETE | `/api/lab/links/:id` | リンクを削除 |
 | PUT | `/api/lab/topology` | GETで取得した `resourceVersion` と編集した `topology` を含むJSONで全体を置き換え |
 | DELETE | `/api/lab` | 実習の削除を受付。Pod内の配送記録とPCAPも失われる |
+
+### 配送の記録(`GET /api/lab/report`)
+
+実習用Podは、配送が終わるたびに、子ども側とサンタ側の2か所で記録したパケットを1行のJSONにして、Podのログに出します。APIは、プレイヤー自身の実習のPodだけを探して、そのログを読み取ります。
+
+```json
+{
+  "name": "player-g-…",
+  "controllerStatus": { "phase": "Ready", "message": "Lab agent ready" },
+  "deliveries": [
+    {
+      "child": "hana", "target": "api", "wish": "パズル", "state": "delivered",
+      "hops": 3, "childAddress": "10.80.0.22", "apiAddress": "192.168.1.10", "port": 8080,
+      "packets": [
+        { "capture": "to-child", "t": 0.0, "src": "10.80.0.22", "sport": 42424,
+          "dst": "192.168.1.10", "dport": 8080, "flags": "S", "ttl": 64, "length": 60,
+          "checksumOk": true, "http": null },
+        { "capture": "to-api", "t": 0.00002, "src": "10.80.0.22", "sport": 42424,
+          "dst": "192.168.1.10", "dport": 8080, "flags": "S", "ttl": 61, "length": 60,
+          "checksumOk": true, "http": null }
+      ]
+    },
+    { "child": "yuki", "target": "api", "wish": "絵本", "state": "pending" }
+  ]
+}
+```
+
+- `state` は、配送済みが `delivered`、まだなら `pending` です。`pending` の子どもに `packets` はありません。
+- `capture` の `to-child` は子ども側、`to-api` はサンタ側で記録したパケットです。同じパケットの `ttl` の差が、途中のルーターを通った回数です。`hops` は、その回数です。
+- `t` は、その配送で最初に記録したパケットからの経過秒、`flags` はTCPフラグ(`S` `F` `R` `P` `A` `U` の順)、`length` はIPv4の全長、`checksumOk` はIPv4とTCPのチェックサムの検証結果、`http` はHTTPの要求行か状態行です。
+- 子どもの接続先や希望を変えると、古い記録は返らず、`pending` に戻ります。Podを作り直すと記録は消えます。
 
 書き込みの成功はKubernetesへの保存を示します。反映は非同期で、直後のGETでは `controllerStatus` が未設定または変更前の状態になる場合があります。`Ready` は全員への配送完了を保証しません。[トポロジーの型](controller/schemas/topology.schema.json) と [PCAP取得手順](controller/README.md) も参照してください。
 
@@ -107,7 +139,7 @@ GETとPUTでは追加設備を `topology.equipment` にIDと種類の組で格�
 
 ## Kubernetesへの設定
 
-既存のArgo CD構成ではAPIを `hackathon-12`、実習を `santa-lab-demo` に配置します。API専用ServiceAccountの `lab-api` には、実習Namespaceにある `networklabs` の取得・作成・更新・削除のみを付与しています。APIにPod操作やexec権限は不要です。
+既存のArgo CD構成ではAPIを `hackathon-12`、実習を `santa-lab-demo` に配置します。API専用ServiceAccountの `lab-api` には、実習Namespaceにある `networklabs` の取得・作成・更新・削除のみを付与しています。配送の記録を返すために、同じNamespaceのPodの取得・一覧と、Podのログの読み取り(`pods/log`)も許可しています。Podの作成・削除や、execの権限は付与していません。
 
 Google Cloudの「OAuthクライアントID」(ウェブアプリケーション)の承認済みのリダイレクトURIに、`<AUTH_ORIGIN>/api/auth/google/callback` を登録します(例: `https://santa.ritzu.dev/api/auth/google/callback`)。
 
