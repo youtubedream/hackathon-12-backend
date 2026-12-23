@@ -1,13 +1,7 @@
 import { serve } from "@hono/node-server";
-import { Hono } from "hono";
-import { logger } from "hono/logger";
+import { createApp } from "./app.js";
 
-const app = new Hono();
-app.use(logger());
-
-app.get("/", (c) => c.json({ service: "hackathon-12-backend", status: "ok" }));
-app.get("/healthz", (c) => c.text("ok"));
-
+const app = createApp();
 const port = Number(process.env.PORT ?? 3000);
 const server = serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, (info) => {
   console.log(`listening on :${info.port}`);

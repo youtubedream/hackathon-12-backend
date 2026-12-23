@@ -7,7 +7,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "test": "tsx --test tests/dsl/*.test.ts"
+    "test": "cargo build --locked --manifest-path controller/Cargo.toml --bin santa-controller && node --import tsx --test test/*.test.ts tests/dsl/*.test.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",

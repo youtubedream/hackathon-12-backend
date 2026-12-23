@@ -4,3 +4,6 @@ dist
 k8s
 .github
 *.md
+controller/target
+controller/captures
+.env*
