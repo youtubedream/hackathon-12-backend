@@ -17,3 +17,8 @@ replacements:
           name: santa-controller
         fieldPaths:
           - spec.template.spec.containers.[name=controller].env.[name=LAB_IMAGE].value
+# CI (.github/workflows/controller-image.yaml) updates newTag on each build.
+images:
+  - name: santa-controller
+    newName: ghcr.io/youtubedream/hackathon-12-controller
+    newTag: latest
