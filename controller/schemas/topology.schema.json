@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Topology",
+  "type": "object",
+  "properties": {
+    "apis": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ApiConfig"
+      },
+      "default": {}
+    },
+    "children": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/ChildConfig"
+      },
+      "default": {}
+    },
+    "links": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Link"
+      },
+      "default": {}
+    },
+    "routers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/RouterConfig"
+      },
+      "default": {}
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ApiConfig": {
+      "type": "object",
+      "properties": {
+        "listenPort": {
+          "type": "integer",
+          "format": "int32",
+          "maximum": 65535,
+          "minimum": 1024
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "listenPort"
+      ]
+    },
+    "ChildConfig": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "wish": {
+          "type": "string",
+          "maxLength": 64,
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "wish"
+      ]
+    },
+    "InterfaceSpec": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string",
+          "format": "ipv4"
+        },
+        "name": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "node",
+        "name",
+        "address"
+      ]
+    },
+    "Link": {
+      "type": "object",
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/InterfaceSpec"
+        },
+        "b": {
+          "$ref": "#/$defs/InterfaceSpec"
+        },
+        "prefixLength": {
+          "type": "integer",
+          "format": "int32",
+          "maximum": 30,
+          "minimum": 1
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "a",
+        "b",
+        "prefixLength"
+      ]
+    },
+    "RouterConfig": {
+      "type": "object",
+      "properties": {
+        "ipv4Forwarding": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "ipv4Forwarding"
+      ]
+    }
+  }
+}
