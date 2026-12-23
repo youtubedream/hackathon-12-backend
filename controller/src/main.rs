@@ -1,3 +1,4 @@
+mod api;
 mod edit;
 mod resources;
 #[cfg(test)]
@@ -210,6 +211,7 @@ async fn reconcile(resource: Arc<NetworkLab>, ctx: Arc<Context>) -> Result<Actio
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match env::args().nth(1).as_deref() {
+        Some("request") => return api::run().await,
         Some("lab" | "file") => return edit::run(env::args().skip(1).collect()).await,
         Some("crd") => {
             println!("{}", serde_json::to_string_pretty(&NetworkLab::crd())?);
