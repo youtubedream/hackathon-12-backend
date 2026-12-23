@@ -1,0 +1,103 @@
+# Santa NetworkLab Controller
+
+1つの `NetworkLab` に対して1つの実習用Podを作ります。子どもの家、ルーター、サンタの家（HTTP API）はそれぞれ独立したLinuxネットワーク名前空間（netns）を持ちます。実習中にノードや配線を変更でき、イメージの再ビルドやPodの再起動は不要です。
+
+## 起動する
+
+以下は `controller/` で実行します。Rust 1.92以上、Docker、kubectl、Python 3と、CRDを登録できる専用のLinux検証環境を使います。事前に末尾の権限と制約を確認してください。
+
+```sh
+cargo build --locked --bins
+docker build -t santa-controller:live-dev .
+kubectl config current-context
+kubectl apply -k deploy
+kubectl wait --for=condition=Established crd/networklabs.network.santa.dev --timeout=60s
+export LAB_NAMESPACE=santa-lab-demo
+kubectl -n "$LAB_NAMESPACE" rollout status deployment/santa-controller --timeout=120s
+kubectl apply -f example.yaml
+```
+
+各ノードからイメージを利用できるようにします。レジストリを使う場合は [Deployment](deploy/controller.yaml) の `image` を変更してください。Kustomizeが同じ値を `LAB_IMAGE` に設定します。旧版からの移行時は新しいタグのイメージ、CRD、RBACを一緒に更新します。このとき既存の実習用Podは作り直されるため、必要なキャプチャを先に保存してください。
+
+## 実行中に配線を変える
+
+[example.yaml](example.yaml) の `spec: {}` は [初期構成](src/topology.json) を読み込みます。空の実習から始める場合は作成時に `spec: {topology: {}}` を指定します。
+
+```text
+child ─────────── router ─────────── api:8080
+                    │
+yuki ─── snow ─── north             ← 以下の操作で追加
+```
+
+CLIは現在のkubeconfigと `LAB_NAMESPACE` を使います。操作ごとに変更後の構成をJSONで表示します。
+
+```sh
+edit_lab() { ./target/debug/santa-controller lab christmas "$@"; }
+edit_lab show
+edit_lab add child yuki api 絵本
+edit_lab add router north
+edit_lab connect trunk router north
+edit_lab connect snow yuki north
+
+# 配送を待って観測結果を新しいディレクトリに保存する
+sh tests/capture.sh "$LAB_NAMESPACE" christmas captures/yuki yuki
+python3 tests/verify_capture.py captures/yuki
+```
+
+子どもは宛先までの経路ができると `POST /letters` で希望を送り、APIが `200 OK` とプレゼントを返します。未接続の間は待機します。上の例ではルーターを2台通るため、手紙と返答の両方でTTLが2減ります。両端のPCAPでHTTP本文、TCPの接続開始、IPv4とTCPのチェックサム、TTLを検証できます。
+
+```sh
+edit_lab disconnect snow
+edit_lab connect snow yuki north
+edit_lab remove north   # trunk と snow も削除。yuki は残る
+edit_lab remove yuki
+edit_lab add api shop 9090
+edit_lab connect shop-lan router shop
+edit_lab add child kai shop train
+edit_lab connect kai-lan kai router
+```
+
+- `add child ID 宛先APIのID 希望`、`add api ID ポート番号`、`add router ID` で追加します。APIポートは1024〜65535、希望は1〜64文字です。
+- `connect リンクID ノードID ノードID` は空いている `ethN` と `10.80.0.0` から順に空きの /30 を選びます。子どもとAPIの接続は各1本までです。ルーターは複数接続でき、端末同士の直結にも対応します。
+- `disconnect リンクID` は配線だけを削除します。`remove ノードID` は関連する配線も削除します。各IDは小文字の英字で始まる31文字以内の英小文字、数字、ハイフン、アンダースコアです。1実習につき最大64ノード、128リンクです。
+- `edit_lab show > graph.json` で保存し、編集後に `edit_lab apply graph.json` で構成全体を置き換えられます。[JSON Schema](schemas/topology.schema.json) と [Rustの型](src/topology.rs) を参照してください。重複するポート、存在しないリンク端点、重なるサブネットなどは拒否されます。同時編集で競合したら最新の構成を取得してください。
+
+## 適用状況と記録
+
+コントローラーは `NetworkLab.spec.topology` を検証し、Podのアノテーションに反映します。Downward APIが `/etc/santa/topology.json` に投影し、Pod内の `santa-lab` が変更のあったnetns、veth、APIプロセスや経路を更新します。ルーターはIPv4転送が有効な経路のうちホップ数が最小のものを使います。
+
+CLIの成功はKubernetesへの保存を表します。Podへの反映には時間差があり、短時間の連続変更はまとめて反映されることがあります。`Ready` はPodに届いた構成が適用済みであることを示し、未接続の子どもも許容します。管理者は次の出力を `edit_lab show` と比較できます。
+
+```sh
+uid=$(kubectl -n "$LAB_NAMESPACE" get networklab christmas -o jsonpath='{.metadata.uid}')
+kubectl -n "$LAB_NAMESPACE" exec "lab-$uid-lab" -- /usr/local/bin/santa-lab topology
+kubectl -n "$LAB_NAMESPACE" logs "lab-$uid-lab"
+```
+
+配送成功後は同じ子ども、宛先、希望のままつなぎ直しても再送しません。成功記録の保存前に失敗した場合は再送される可能性があります。子どもの削除や希望・宛先の変更でその子の記録とPCAPを消去します。構成はNetworkLabに残りますが、配送記録とPCAPはPod内の `emptyDir` に保存されるため、Podを作り直すと失われます。実習終了時は必要なPCAPを退避してから `kubectl delete -f example.yaml` を実行します。
+
+## 開発とテスト
+
+```sh
+cargo fmt --all --check
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked --bins
+sh tests/docker.sh
+sh tests/live.sh
+```
+
+Dockerテストは外部ネットワークを切り離したコンテナを使います。`docker.sh` は転送の停止・再開と実通信を確認します。`live.sh` は実行中にノードを追加、接続、切断、削除し、元のnetnsのPIDと配送回数を確認します。ローカルでは `./target/debug/santa-controller file ./topology.json add router north` のように同じ操作でJSONを編集できます。コンテナに渡すときはファイルの親ディレクトリを `/etc/santa` に読み取り専用でマウントします。
+
+型を変更した場合は次の定義を再生成します。
+
+```sh
+cargo run --locked --bin santa-lab -- schema > schemas/topology.schema.json
+cargo run --locked --bin santa-controller -- crd > deploy/crd.json
+```
+
+## 権限と制約
+
+- 実習のnetnsをPod本来のネットワークにはつなぎません。送受信を拒否するNetworkPolicyを作ります。対応するCNIが必要で、他の許可ポリシーの影響を受けます。
+- 実習用Podは `privileged: false` で、ホストのネットワーク、PID、サービスアカウントトークンを使いません。エージェントはrootで動き、`SYS_ADMIN`、`NET_ADMIN`、`NET_RAW`、`SETUID`、`SETGID` を使います。子どもとAPIのプロセスはUID/GID 65532で動きます。
+- `SYS_ADMIN` は強い権限です。Pod SecurityのBaselineやRestrictedを強制する環境では起動できません。専用環境で信頼できるイメージだけを実行し、利用者にはPodの編集やexec権限を渡さないでください。ユーザー認証とユーザーごとのKubernetes Namespaceの払い出しは対象外です。

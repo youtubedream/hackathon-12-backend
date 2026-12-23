@@ -1,0 +1,179 @@
+{
+  "apiVersion": "apiextensions.k8s.io/v1",
+  "kind": "CustomResourceDefinition",
+  "metadata": {
+    "name": "networklabs.network.santa.dev"
+  },
+  "spec": {
+    "group": "network.santa.dev",
+    "names": {
+      "kind": "NetworkLab",
+      "plural": "networklabs",
+      "singular": "networklab"
+    },
+    "scope": "Namespaced",
+    "versions": [
+      {
+        "name": "v1alpha1",
+        "schema": {
+          "openAPIV3Schema": {
+            "description": "Auto-generated derived type for NetworkLabSpec via `CustomResource`",
+            "properties": {
+              "spec": {
+                "properties": {
+                  "topology": {
+                    "nullable": true,
+                    "properties": {
+                      "apis": {
+                        "additionalProperties": {
+                          "properties": {
+                            "listenPort": {
+                              "format": "int32",
+                              "maximum": 65535.0,
+                              "minimum": 1024.0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "listenPort"
+                          ],
+                          "type": "object"
+                        },
+                        "default": {},
+                        "type": "object"
+                      },
+                      "children": {
+                        "additionalProperties": {
+                          "properties": {
+                            "target": {
+                              "type": "string"
+                            },
+                            "wish": {
+                              "maxLength": 64,
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "wish"
+                          ],
+                          "type": "object"
+                        },
+                        "default": {},
+                        "type": "object"
+                      },
+                      "links": {
+                        "additionalProperties": {
+                          "properties": {
+                            "a": {
+                              "properties": {
+                                "address": {
+                                  "format": "ipv4",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "node": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "address",
+                                "name",
+                                "node"
+                              ],
+                              "type": "object"
+                            },
+                            "b": {
+                              "properties": {
+                                "address": {
+                                  "format": "ipv4",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "node": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "address",
+                                "name",
+                                "node"
+                              ],
+                              "type": "object"
+                            },
+                            "prefixLength": {
+                              "format": "int32",
+                              "maximum": 30.0,
+                              "minimum": 1.0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "a",
+                            "b",
+                            "prefixLength"
+                          ],
+                          "type": "object"
+                        },
+                        "default": {},
+                        "type": "object"
+                      },
+                      "routers": {
+                        "additionalProperties": {
+                          "properties": {
+                            "ipv4Forwarding": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "ipv4Forwarding"
+                          ],
+                          "type": "object"
+                        },
+                        "default": {},
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "type": "object"
+              },
+              "status": {
+                "nullable": true,
+                "properties": {
+                  "message": {
+                    "type": "string"
+                  },
+                  "phase": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "message",
+                  "phase"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "spec"
+            ],
+            "title": "NetworkLab",
+            "type": "object"
+          }
+        },
+        "served": true,
+        "storage": true,
+        "subresources": {
+          "status": {}
+        }
+      }
+    ]
+  }
+}

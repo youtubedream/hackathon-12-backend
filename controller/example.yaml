@@ -1,0 +1,6 @@
+apiVersion: network.santa.dev/v1alpha1
+kind: NetworkLab
+metadata:
+  name: christmas
+  namespace: santa-lab-demo
+spec: {}
