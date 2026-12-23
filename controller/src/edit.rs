@@ -1,44 +1,85 @@
 use crate::resources::NetworkLab;
 use kube::{Api, Client, api::PostParams};
 use santa_controller::topology::{ApiConfig, ChildConfig, RouterConfig, Topology};
+use serde::Deserialize;
 use std::{env, fs, path::Path};
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub(crate) enum NewNode {
+    Child {
+        id: String,
+        target: String,
+        wish: String,
+    },
+    Router {
+        id: String,
+        #[serde(default = "forward_by_default")]
+        ipv4_forwarding: bool,
+    },
+    Api {
+        id: String,
+        listen_port: u16,
+    },
+}
+
+fn forward_by_default() -> bool {
+    true
+}
+
+impl NewNode {
+    pub fn add(self, graph: &mut Topology) -> Result<()> {
+        let id = match &self {
+            Self::Child { id, .. } | Self::Router { id, .. } | Self::Api { id, .. } => id,
+        };
+        if graph.ids().any(|key| key == id) {
+            return Err(format!("node {id} already exists").into());
+        }
+        match self {
+            Self::Child { id, target, wish } => {
+                graph.children.insert(id, ChildConfig { target, wish });
+            }
+            Self::Router {
+                id,
+                ipv4_forwarding,
+            } => {
+                graph.routers.insert(id, RouterConfig { ipv4_forwarding });
+            }
+            Self::Api { id, listen_port } => {
+                graph.apis.insert(id, ApiConfig { listen_port });
+            }
+        }
+        Ok(())
+    }
+}
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn edit(t: &mut Topology, args: &[String]) -> Result<()> {
     let parts: Vec<_> = args.iter().map(String::as_str).collect();
-    if let ["add", _, id, ..] = parts.as_slice()
-        && t.ids().any(|s| s == id)
-    {
-        return Err(format!("node {id} already exists").into());
-    }
     const HELP: &str = "expected show | add child ID TARGET WISH | add router ID | add api ID PORT | remove ID | connect LINK A B | disconnect LINK | apply FILE";
     match parts.as_slice() {
-        ["add", "child", id, target, wish] => {
-            t.children.insert(
-                id.to_string(),
-                ChildConfig {
-                    target: target.to_string(),
-                    wish: wish.to_string(),
-                },
-            );
+        ["add", "child", id, target, wish] => NewNode::Child {
+            id: id.to_string(),
+            target: target.to_string(),
+            wish: wish.to_string(),
         }
-        ["add", "router", id] => {
-            t.routers.insert(
-                id.to_string(),
-                RouterConfig {
-                    ipv4_forwarding: true,
-                },
-            );
+        .add(t)?,
+        ["add", "router", id] => NewNode::Router {
+            id: id.to_string(),
+            ipv4_forwarding: true,
         }
-        ["add", "api", id, port] => {
-            t.apis.insert(
-                id.to_string(),
-                ApiConfig {
-                    listen_port: port.parse()?,
-                },
-            );
+        .add(t)?,
+        ["add", "api", id, port] => NewNode::Api {
+            id: id.to_string(),
+            listen_port: port.parse()?,
         }
+        .add(t)?,
         ["remove", id] => t.remove_node(id)?,
         ["connect", id, a, b] => t.connect(id, a, b)?,
         ["disconnect", id] => {
