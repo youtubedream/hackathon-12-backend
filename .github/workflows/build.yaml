@@ -60,14 +60,18 @@ jobs:
       - name: Update image tag in k8s/base
         if: steps.check.outputs.has == 'true'
         run: |
-          yq -i '(.images[] | select(.name == strenv(IMAGE))).newTag = "sha-${{ github.sha }}"' k8s/base/kustomization.yaml
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add k8s/base/kustomization.yaml
-          git diff --cached --quiet && exit 0
-          git commit -m "chore: deploy ${{ env.IMAGE }}:sha-${{ github.sha }} [skip ci]"
-          for i in 1 2 3; do
-            git pull --rebase origin main && git push origin HEAD:main && exit 0
-            sleep 3
+          # Re-apply the edit on top of the latest main each attempt. Concurrent
+          # builds touch the same line, so rebasing a stale commit would conflict.
+          for i in 1 2 3 4 5; do
+            git fetch origin main
+            git reset --hard origin/main
+            yq -i '(.images[] | select(.name == strenv(IMAGE))).newTag = "sha-${{ github.sha }}"' k8s/base/kustomization.yaml
+            git add k8s/base/kustomization.yaml
+            git diff --cached --quiet && exit 0
+            git commit -m "chore: deploy ${{ env.IMAGE }}:sha-${{ github.sha }} [skip ci]"
+            git push origin HEAD:main && exit 0
+            sleep $((i * 2))
           done
           exit 1
