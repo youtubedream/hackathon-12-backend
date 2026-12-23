@@ -1,0 +1,4 @@
+# Talos disables user namespaces by default. Lab pods use hostUsers: false.
+machine:
+  sysctls:
+    user.max_user_namespaces: "11255"

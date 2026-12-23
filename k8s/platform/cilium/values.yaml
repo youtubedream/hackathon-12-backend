@@ -1,0 +1,31 @@
+# Cilium on Talos Linux (kube-proxy kept). See
+# https://docs.siderolabs.com/kubernetes-guides/cni/deploying-cilium
+ipam:
+  mode: kubernetes
+kubeProxyReplacement: false
+k8sServiceHost: localhost   # KubePrism
+k8sServicePort: 7445
+operator:
+  replicas: 1
+securityContext:
+  capabilities:
+    ciliumAgent:
+      - CHOWN
+      - KILL
+      - NET_ADMIN
+      - NET_RAW
+      - IPC_LOCK
+      - SYS_ADMIN
+      - SYS_RESOURCE
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    cleanCiliumState:
+      - NET_ADMIN
+      - SYS_ADMIN
+      - SYS_RESOURCE
+cgroup:
+  autoMount:
+    enabled: false
+  hostRoot: /sys/fs/cgroup
