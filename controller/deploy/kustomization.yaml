@@ -21,4 +21,4 @@ replacements:
 images:
   - name: santa-controller
     newName: ghcr.io/youtubedream/hackathon-12-controller
-    newTag: sha-1c65703eb92e8f6a9d23e50d281d1c266355056e
+    newTag: sha-ebe5bd489e3e3020889b1c1e7364dba45123f7b6
