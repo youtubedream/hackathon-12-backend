@@ -3,12 +3,22 @@ use crate::{
     Result,
     runtime::{BIN, Namespace, checked},
 };
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use santa_controller::equipment::Equipment;
+use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub(super) struct Router {
     forwarding: BTreeMap<String, bool>,
-    routes: BTreeMap<Ipv4Addr, Ipv4Addr>,
+    kind: Option<Equipment>,
+}
+
+impl Router {
+    pub fn new(kind: Option<Equipment>) -> Self {
+        Self {
+            kind,
+            ..Default::default()
+        }
+    }
 }
 
 fn set_forwarding(ns: &Namespace, port: &str, enabled: bool) -> Result<()> {
@@ -18,22 +28,15 @@ fn set_forwarding(ns: &Namespace, port: &str, enabled: bool) -> Result<()> {
 
 impl Node for Router {
     fn matches(&self, id: &str, graph: &Topology) -> bool {
-        graph.routers.contains_key(id)
+        graph.is_router(id) && graph.equipment.get(id).copied() == self.kind
     }
 
-    fn connected(&self, _ns: &Namespace, _peer: &InterfaceSpec) -> Result<()> {
-        // A router has no implicit default gateway.
-        Ok(())
-    }
-
-    fn disconnected(&mut self, port: &InterfaceSpec, peer: &InterfaceSpec) {
+    fn disconnected(&mut self, port: &InterfaceSpec) {
         self.forwarding.remove(&port.name);
-        // Linux removed the routes using this interface when the veth was deleted.
-        self.routes.retain(|_, via| *via != peer.address);
     }
 
     fn configure(&mut self, id: &str, ns: &Namespace, graph: &Topology) -> Result<()> {
-        let enabled = graph.routers[id].ipv4_forwarding;
+        let enabled = graph.forwarding(id);
         for (port, _) in graph.neighbors(id) {
             if self.forwarding.get(&port.name) != Some(&enabled) {
                 set_forwarding(ns, &port.name, enabled)?;
@@ -41,33 +44,14 @@ impl Node for Router {
             }
         }
 
-        let desired = graph.routes_for(id);
-        for addr in self.routes.keys().copied().collect::<Vec<_>>() {
-            if !desired.contains_key(&addr) {
-                ns.ip(&["route", "del", &format!("{addr}/32")])?;
-                self.routes.remove(&addr);
-            }
-        }
-        for (addr, via) in desired {
-            if self.routes.get(&addr) != Some(&via) {
-                ns.ip(&[
-                    "route",
-                    "replace",
-                    &format!("{addr}/32"),
-                    "via",
-                    &via.to_string(),
-                ])?;
-                self.routes.insert(addr, via);
-            }
-        }
         Ok(())
     }
 }
 
 // The one-shot smoke test temporarily disables forwarding before sending a letter.
 pub(super) fn test_forwarding(lab: &ReadyLab<'_>, enabled: bool) -> Result<()> {
-    for (id, config) in &lab.graph.routers {
-        if config.ipv4_forwarding {
+    for id in lab.graph.ids() {
+        if lab.graph.forwarding(id) {
             for (port, _) in lab.graph.neighbors(id) {
                 set_forwarding(&lab.nodes[id].ns, &port.name, enabled)?;
             }

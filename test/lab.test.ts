@@ -164,6 +164,24 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
   assert.deepEqual(removed.topology.links, {});
   await call("PUT", "/topology", { topology: {}, resourceVersion: first.resourceVersion }, alice, 409);
   await call("PUT", "/topology", { topology: {}, resourceVersion: removed.resourceVersion });
+  for (const type of ["switch", "radio", "firewall", "dns", "isp", "olt", "splitter", "ix", "transit"]) {
+    const added = await call("POST", "/nodes", { type, id: type });
+    assert.equal(added.topology.equipment[type], type);
+  }
+  await call("POST", "/nodes", { type: "switch", id: "dns" }, alice, 422);
+  await call("POST", "/nodes", { type: "switch", id: "extra", wish: "x" }, alice, 400);
+  await call("POST", "/nodes", { type: "unknown", id: "extra" }, alice, 400);
+  await call("POST", "/links", { id: "invalid", a: "olt", b: "ix" }, alice, 422);
+  await call("POST", "/links", { id: "peer", a: "isp", b: "ix" });
+  const devices = await call("GET");
+  assert.equal(devices.topology.links.peer.b.node, "ix");
+  await call("PUT", "/topology", {
+    resourceVersion: devices.resourceVersion,
+    topology: { ...devices.topology, equipment: { ...devices.topology.equipment, isp: "switch" } },
+  }, alice, 422);
+  const deleted = await call("DELETE", "/nodes/ix");
+  assert.equal(deleted.topology.equipment.ix, undefined);
+  assert.deepEqual(deleted.topology.links, {});
   await call("DELETE", "", undefined, alice, 202);
   assert.deepEqual(await call("GET", "", undefined, bob), other);
   labs.get(bobName).metadata.labels = {};

@@ -67,7 +67,8 @@ impl super::Node for Child {
         if lab.deliveries.0.contains_key(id) {
             return Ok(());
         }
-        let Some((_, distance)) = graph.hops(id).get(&c.target).copied() else {
+        let hops = graph.hops(id);
+        let Some((_, distance)) = hops.get(&c.target).copied() else {
             println!("pending child={id} target={}", c.target);
             return Ok(());
         };
@@ -101,7 +102,20 @@ impl super::Node for Child {
             "to-api",
             &filter,
         )?;
-        checked(lab.nodes[id].ns.application("child").args([&dst, &c.wish]))?;
+        let mut child = lab.nodes[id].ns.application("child");
+        child.args([&dst, &c.wish]);
+        if let Some((resolver, _)) = graph
+            .equipment
+            .iter()
+            .filter(|(name, kind)| {
+                **kind == santa_controller::equipment::Equipment::Dns && hops.contains_key(*name)
+            })
+            .min_by_key(|(name, _)| hops[*name].1)
+            && let Some((nic, _)) = graph.neighbors(resolver).next()
+        {
+            child.arg(nic.address.to_string()).arg(&c.target);
+        }
+        checked(&mut child)?;
         thread::sleep(Duration::from_millis(150));
         ingress.finish()?;
         egress.finish()?;

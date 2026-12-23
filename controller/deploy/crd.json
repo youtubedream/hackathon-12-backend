@@ -63,6 +63,23 @@
                         "default": {},
                         "type": "object"
                       },
+                      "equipment": {
+                        "additionalProperties": {
+                          "enum": [
+                            "switch",
+                            "radio",
+                            "firewall",
+                            "dns",
+                            "isp",
+                            "olt",
+                            "splitter",
+                            "ix",
+                            "transit"
+                          ],
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
                       "links": {
                         "additionalProperties": {
                           "properties": {

@@ -17,6 +17,12 @@
       },
       "default": {}
     },
+    "equipment": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Equipment"
+      }
+    },
     "links": {
       "type": "object",
       "additionalProperties": {
@@ -65,6 +71,20 @@
       "required": [
         "target",
         "wish"
+      ]
+    },
+    "Equipment": {
+      "type": "string",
+      "enum": [
+        "switch",
+        "radio",
+        "firewall",
+        "dns",
+        "isp",
+        "olt",
+        "splitter",
+        "ix",
+        "transit"
       ]
     },
     "InterfaceSpec": {

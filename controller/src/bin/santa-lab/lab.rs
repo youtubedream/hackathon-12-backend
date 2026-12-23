@@ -14,7 +14,7 @@ struct Live {
 }
 
 impl Live {
-    fn connect(&self, link: &Link) -> Result<()> {
+    fn connect(&self, link: &Link, graph: &Topology) -> Result<()> {
         let a = &self.nodes[&link.a.node].ns;
         let b = &self.nodes[&link.b.node].ns;
         a.ip(&[
@@ -38,15 +38,24 @@ impl Live {
                         .args(["-K", name, "tx", "off"])
                         .stdout(Stdio::null()),
                 )?;
-                ns.ip(&[
-                    "addr",
-                    "add",
-                    &format!("{}/{}", port.address, link.prefix_length),
-                    "dev",
-                    name,
-                ])?;
+                if graph.bridge(&port.node).is_none() {
+                    let prefix = if graph.bridge(&peer.node).is_some() {
+                        32
+                    } else {
+                        link.prefix_length
+                    };
+                    ns.ip(&[
+                        "addr",
+                        "add",
+                        &format!("{}/{prefix}", port.address),
+                        "dev",
+                        name,
+                    ])?;
+                }
                 ns.ip(&["link", "set", name, "up"])?;
-                self.nodes[&port.node].behavior.connected(ns, peer)?;
+                self.nodes[&port.node]
+                    .behavior
+                    .connected(ns, port, peer, graph)?;
             }
             Ok(())
         })();
@@ -74,12 +83,8 @@ impl Live {
             self.nodes[&link.a.node]
                 .ns
                 .ip(&["link", "del", &link.a.name])?;
-            for (port, peer) in link.ends() {
-                self.nodes
-                    .get_mut(&port.node)
-                    .unwrap()
-                    .behavior
-                    .disconnected(port, peer);
+            for (port, _) in link.ends() {
+                self.nodes.get_mut(&port.node).unwrap().disconnected(port);
             }
             self.links.remove(&name);
             println!("disconnect {name}");
@@ -100,13 +105,13 @@ impl Live {
         }
         for (name, link) in &graph.links {
             if !self.links.contains_key(name) {
-                self.connect(link)?;
+                self.connect(link, graph)?;
                 self.links.insert(name.clone(), link.clone());
                 println!("connect {name} {} <-> {}", link.a.node, link.b.node);
             }
         }
         for (id, node) in &mut self.nodes {
-            node.behavior.configure(id, &node.ns, graph)?;
+            node.configure(id, graph)?;
         }
         Ok(())
     }
