@@ -115,6 +115,9 @@ impl Lab {
             "spec": {
                 "automountServiceAccountToken": false,
                 "enableServiceLinks": false,
+                // Run in a user namespace so container root and the capabilities
+                // below map to an unprivileged UID on the node.
+                "hostUsers": false,
                 "restartPolicy": "Always",
                 "terminationGracePeriodSeconds": 5,
                 "securityContext": {"seccompProfile": {"type": "RuntimeDefault"}},
@@ -155,6 +158,10 @@ pub fn needs_replacement(current: &Pod, desired: &Pod) -> bool {
         return true;
     }
     let target = &desired.spec.as_ref().unwrap().containers[0];
+    if current.spec.as_ref().and_then(|s| s.host_users) != desired.spec.as_ref().unwrap().host_users
+    {
+        return true;
+    }
     let actual = current
         .spec
         .as_ref()

@@ -100,4 +100,5 @@ cargo run --locked --bin santa-controller -- crd > deploy/crd.json
 
 - 実習のnetnsをPod本来のネットワークにはつなぎません。送受信を拒否するNetworkPolicyを作ります。対応するCNIが必要で、他の許可ポリシーの影響を受けます。
 - 実習用Podは `privileged: false` で、ホストのネットワーク、PID、サービスアカウントトークンを使いません。エージェントはrootで動き、`SYS_ADMIN`、`NET_ADMIN`、`NET_RAW`、`SETUID`、`SETGID` を使います。子どもとAPIのプロセスはUID/GID 65532で動きます。
+- 実習用Podは `hostUsers: false` でUser Namespaceの中で動きます。Pod内のrootと上記のcapabilityは、ノード上では権限のないUIDに対応します。ノードのカーネルで `user.max_user_namespaces` が0より大きい必要があります。Talos Linuxは既定で0なので、`machine.sysctls` に `user.max_user_namespaces: "11255"` を設定してください。0のままだと、Podは `failed to start noop process for unshare: no space left on device` で起動しません。
 - `SYS_ADMIN` は強い権限です。Pod SecurityのBaselineやRestrictedを強制する環境では起動できません。専用環境で信頼できるイメージだけを実行し、利用者にはPodの編集やexec権限を渡さないでください。ユーザー認証とユーザーごとのKubernetes Namespaceの払い出しは対象外です。
