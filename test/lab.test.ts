@@ -98,8 +98,11 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
     const start = await app.request("/api/auth/google");
     const url = new URL(start.headers.get("location")!);
     assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+    assert.equal(url.searchParams.get("redirect_uri"), origin + "/auth/callback");
+    assert.equal(url.searchParams.get("hd"), "nnn.ed.jp");
+    assert.equal((await app.request("/api/auth/google/callback?code=x&state=y")).status, 404);
     const state = badState ? "wrong" : url.searchParams.get("state");
-    const response = await app.request("/api/auth/google/callback?code=example&state=" + state, {
+    const response = await app.request("/auth/callback?code=example&state=" + state, {
       headers: { Cookie: start.headers.get("set-cookie")!.split(";")[0] },
     });
     assert.equal(response.status, status);

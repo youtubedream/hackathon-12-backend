@@ -4,6 +4,8 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 
 const domain = "nnn.ed.jp";
+// Must match the authorized redirect URI registered for the Google OAuth client.
+export const callbackPath = "/auth/callback";
 const options = { path: "/", httpOnly: true, secure: true, sameSite: "Lax" } as const;
 const session = "__Host-lab";
 const flow = "__Host-google";
@@ -15,7 +17,7 @@ export function auth() {
   const allowed = SCHOOL_EMAILS?.split(",").map(s => s.trim().toLowerCase());
   const enabled = !!(clientId && clientSecret && secret && secret.length >= 32 &&
     origin && /^https:\/\/[^/?#]+$/.test(origin) && new URL(origin).origin === origin);
-  const google = new OAuth2Client(clientId, clientSecret, origin + "/api/auth/google/callback");
+  const google = new OAuth2Client(clientId, clientSecret, origin + callbackPath);
   const routes = new Hono();
 
   async function player(c: Context) {
@@ -45,7 +47,11 @@ export function auth() {
       code_challenge: codeChallenge, code_challenge_method: CodeChallengeMethod.S256,
     }));
   });
-  routes.get("/google/callback", async c => {
+  // Mounted at callbackPath (outside /api/auth), so it repeats the guard of routes.use("*").
+  const callback = async (c: Context) => {
+    c.header("Cache-Control", "no-store");
+    c.header("Referrer-Policy", "no-referrer");
+    if (!enabled) return c.json({ error: "login not configured" }, 503);
     const saved = await getSignedCookie(c, secret!, flow);
     deleteCookie(c, flow, options);
     const [state, codeVerifier, expires] = (saved || "").split(".");
@@ -69,7 +75,7 @@ export function auth() {
     } catch {
       return c.json({ error: "Google認証に失敗しました" }, 401);
     }
-  });
+  };
   routes.get("/me", async c => {
     const id = await player(c);
     return id ? c.json({ player: id }) : c.json({ error: "unauthorized" }, 401);
@@ -80,5 +86,5 @@ export function auth() {
     deleteCookie(c, flow, options);
     return c.body(null, 204);
   });
-  return { routes, player, enabled, sameOrigin };
+  return { routes, callback, player, enabled, sameOrigin };
 }
