@@ -28,7 +28,7 @@ Googleアカウントでログインします。学園のアカウント(`@nnn.e
 | メソッド | パス | 動作 |
 | --- | --- | --- |
 | GET | `/api/auth/google` | Googleのログイン画面へ移動(認可コードフローとPKCE) |
-| GET | `/auth/callback` | Googleからの戻り先(`/api` の外)。検証に成功するとセッションCookieを発行 |
+| GET | `/api/auth/google/callback` | Googleからの戻り先。検証に成功するとセッションCookieを発行 |
 | GET | `/api/auth/me` | ログイン中のプレイヤーID。未ログインは `401` |
 | POST | `/api/auth/logout` | ログアウト。`Origin` が `AUTH_ORIGIN` と一致する必要がある |
 
@@ -81,7 +81,7 @@ const state = await (await lab("")).json();
 
 既存のArgo CD構成ではAPIを `hackathon-12`、実習を `santa-lab-demo` に配置します。API専用ServiceAccountの `lab-api` には、実習Namespaceにある `networklabs` の取得・作成・更新・削除のみを付与しています。APIにPod操作やexec権限は不要です。
 
-Google Cloudの「OAuthクライアントID」(ウェブアプリケーション)の承認済みのリダイレクトURIに、`<AUTH_ORIGIN>/auth/callback` を登録します(例: `https://santa.ritzu.dev/auth/callback`)。
+Google Cloudの「OAuthクライアントID」(ウェブアプリケーション)の承認済みのリダイレクトURIに、`<AUTH_ORIGIN>/api/auth/google/callback` を登録します(例: `https://santa.ritzu.dev/api/auth/google/callback`)。
 
 認証情報はSecret `lab-google-auth` に登録します。Gitやチャットには載せず、クラスタに直接作成してください。
 

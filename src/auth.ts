@@ -4,8 +4,8 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 
 const domain = "nnn.ed.jp";
-// Must match the authorized redirect URI registered for the Google OAuth client.
-export const callbackPath = "/auth/callback";
+// Must match an authorized redirect URI registered for the Google OAuth client.
+export const callbackPath = "/api/auth/google/callback";
 const options = { path: "/", httpOnly: true, secure: true, sameSite: "Lax" } as const;
 const session = "__Host-lab";
 const flow = "__Host-google";
@@ -47,7 +47,7 @@ export function auth() {
       code_challenge: codeChallenge, code_challenge_method: CodeChallengeMethod.S256,
     }));
   });
-  // Mounted at callbackPath (outside /api/auth), so it repeats the guard of routes.use("*").
+  // Registered on the app at callbackPath, so it repeats the guard of routes.use("*").
   const callback = async (c: Context) => {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");
