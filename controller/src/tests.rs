@@ -150,6 +150,7 @@ async fn creates_one_isolated_pod_without_waiting_for_a_pod_ip() {
     let spec = &pod["spec"];
     assert_eq!(spec["automountServiceAccountToken"], false);
     assert!(spec.get("hostNetwork").is_none() && spec.get("hostPID").is_none());
+    assert_eq!(spec["hostUsers"], false);
     assert_eq!(spec["containers"].as_array().unwrap().len(), 1);
     let lab = &spec["containers"][0];
     assert_eq!(lab["command"], json!(["/usr/local/bin/santa-lab"]));
@@ -282,4 +283,15 @@ async fn runtime_edit_patches_only_the_annotation() {
         state.lock().unwrap().changes,
         [POLICY, LAB_POD, "patch lab"]
     );
+}
+
+#[test]
+fn replaces_a_lab_pod_that_runs_in_the_host_user_namespace() {
+    let lab = Lab::from_resource(&example()).unwrap();
+    let desired = lab.pod("demo:1");
+    assert!(!resources::needs_replacement(&desired, &desired));
+
+    let mut legacy = desired.clone();
+    legacy.spec.as_mut().unwrap().host_users = None;
+    assert!(resources::needs_replacement(&legacy, &desired));
 }
