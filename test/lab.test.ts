@@ -7,17 +7,30 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createApp } from "../src/app.js";
 
-const alice = "a".repeat(40);
-const bob = "b".repeat(40);
+import { OAuth2Client } from "google-auth-library";
 
+const origin = "https://lab.example";
+const settings = { AUTH_ORIGIN: origin, GOOGLE_CLIENT_ID: "test-client", GOOGLE_CLIENT_SECRET: "test-secret",
+  SESSION_SECRET: "s".repeat(48), SCHOOL_EMAILS: "alice@nnn.ed.jp,bob@nnn.ed.jp" };
 test("disabled lab routes leave the API healthy", async () => {
-  delete process.env.LAB_API_TOKENS;
+  delete process.env.SESSION_SECRET;
   const app = createApp();
   assert.equal((await app.request("/healthz")).status, 200);
   assert.equal((await app.request("/api/lab")).status, 503);
 });
 
 test("Hono and the Rust client manage only the caller's NetworkLab", async (t) => {
+  Object.assign(process.env, settings);
+  let claims = {sub:"alice", email:"alice@nnn.ed.jp", hd:"nnn.ed.jp", email_verified:true};
+  t.mock.method(OAuth2Client.prototype, "getToken", async ({codeVerifier}) => {
+    assert.ok(codeVerifier);
+    return {tokens:{id_token:"test-id"}};
+  });
+  t.mock.method(OAuth2Client.prototype, "verifyIdToken", async ({audience, idToken}) => {
+    assert.equal(audience, settings.GOOGLE_CLIENT_ID);
+    assert.equal(idToken,"test-id");
+    return { getPayload: () => claims };
+  });
   const dir = await mkdtemp(join(tmpdir(), "lab-api-"));
   const labs = new Map();
   const base = "/apis/network.santa.dev/v1alpha1/namespaces/training/networklabs";
@@ -31,7 +44,7 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
     for await (const chunk of req) raw += chunk;
     const body = raw && JSON.parse(raw);
     const name = req.method === "POST" ? body.metadata.name : path.slice(base.length + 1);
-    assert.ok(name === "player-alice" || name === "player-bob");
+    assert.ok(name === aliceName || name === bobName);
     assert.equal(path, req.method === "POST" ? base : base + "/" + name);
     res.setHeader("Content-Type", "application/json");
     const existing = labs.get(name);
@@ -77,14 +90,45 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
     users: [{ name: "test", user: {} }],
   }));
   Object.assign(process.env, {
-    KUBECONFIG: config, LAB_NAMESPACE: "training", LAB_API_TOKENS: JSON.stringify({ alice, bob }),
+    KUBECONFIG: config, LAB_NAMESPACE: "training", 
     CONTROLLER_BIN: resolve("controller/target/debug/santa-controller"), NO_PROXY: "127.0.0.1",
   });
   const app = createApp();
+  async function login(status = 303, badState = false) {
+    const start = await app.request("/api/auth/google");
+    const url = new URL(start.headers.get("location")!);
+    assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+    const state = badState ? "wrong" : url.searchParams.get("state");
+    const response = await app.request("/api/auth/google/callback?code=example&state=" + state, {
+      headers: { Cookie: start.headers.get("set-cookie")!.split(";")[0] },
+    });
+    assert.equal(response.status, status);
+    return response.headers.getSetCookie().find(v => v.startsWith("__Host-lab="))?.split(";")[0];
+  }
+  const alice = (await login())!;
+  async function who(Cookie: string) {
+    const r = await app.request("/api/auth/me",{headers:{Cookie}});
+    assert.equal(r.status,200);
+    return "player-" + (await r.json()).player;
+  }
+  const aliceName = await who(alice);
+  assert.equal(await login(400,true),undefined);
+  for (const patch of [{email:"x@gmail.com"}, {email:"x@nnn.ed.jp"}, {hd:"other.edu"}, {email_verified:false}]) {
+    const saved = claims;
+    claims = {...saved,...patch};
+    assert.equal(await login(403),undefined);
+    claims = saved;
+  }
+  claims = {...claims,sub:"bob",email:"bob@nnn.ed.jp"};
+  const bob = (await login())!;
+  const bobName = await who(bob);
+  assert.notEqual(aliceName,bobName);
+  assert.equal((await app.request("/api/lab", {method:"POST",headers:{Cookie:alice,Origin:"https://evil.example"}})).status,403);
+  assert.equal((await app.request("/api/auth/logout",{method:"POST",headers:{Cookie:bob,Origin:origin}})).status,204);
   async function call(method: string, path = "", data?: unknown, token = alice, expected = 200) {
     const res = await app.request("/api/lab" + path, {
       method,
-      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      headers: { Cookie: token, Origin: origin, "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
     const text = await res.text();
@@ -98,7 +142,7 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
   assert.equal(requests, 0);
   await call("GET", "", undefined, alice, 404);
   const first = await call("POST", "", { topology: {} }, alice, 201);
-  assert.equal(first.name, "player-alice");
+  assert.equal(first.name, aliceName);
   await call("POST", "", {}, alice, 409);
   const other = await call("POST", "", undefined, bob, 201);
   assert.equal(other.topology.apis.api.listenPort, 8080);
@@ -119,7 +163,7 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
   await call("PUT", "/topology", { topology: {}, resourceVersion: removed.resourceVersion });
   await call("DELETE", "", undefined, alice, 202);
   assert.deepEqual(await call("GET", "", undefined, bob), other);
-  labs.get("player-bob").metadata.labels = {};
+  labs.get(bobName).metadata.labels = {};
   await call("DELETE", "", undefined, bob, 404);
-  assert.ok(labs.has("player-bob"));
+  assert.ok(labs.has(bobName));
 });

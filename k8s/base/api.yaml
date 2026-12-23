@@ -39,11 +39,35 @@ spec:
               value: "3000"
             - name: LAB_NAMESPACE
               value: santa-lab-demo
-            - name: LAB_API_TOKENS
+            - name: GOOGLE_CLIENT_ID
               valueFrom:
                 secretKeyRef:
-                  name: lab-api-tokens
-                  key: players
+                  name: lab-google-auth
+                  key: GOOGLE_CLIENT_ID
+                  optional: true
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: lab-google-auth
+                  key: GOOGLE_CLIENT_SECRET
+                  optional: true
+            - name: SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: lab-google-auth
+                  key: SESSION_SECRET
+                  optional: true
+            - name: AUTH_ORIGIN
+              valueFrom:
+                secretKeyRef:
+                  name: lab-google-auth
+                  key: AUTH_ORIGIN
+                  optional: true
+            - name: SCHOOL_EMAILS
+              valueFrom:
+                secretKeyRef:
+                  name: lab-google-auth
+                  key: SCHOOL_EMAILS
                   optional: true
           readinessProbe:
             httpGet: { path: /healthz, port: http }
