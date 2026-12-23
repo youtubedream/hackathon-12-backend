@@ -8,41 +8,56 @@ HTTP → Hono → santa-controller request → NetworkLab
                                 Rust Controller → Lab Pod
 ```
 
-## ローカルで起動する
+## ローカルで確認する
 
 Node.js 22以上、Rust 1.92以上を使います。実習操作には、[実習環境の起動手順](controller/README.md) に従ってCRDとコントローラーを導入した専用クラスタが必要です。実習用Podは `hostUsers: false` を使用するため、PodのUser Namespaceに対応するコンテナランタイムを使ってください。
 
 ```sh
 npm ci
 cargo build --locked --manifest-path controller/Cargo.toml --bin santa-controller
-kubectl config current-context
-export LAB_NAMESPACE=santa-lab-demo
-export LAB_TOKEN="$(openssl rand -hex 32)"
-export LAB_API_TOKENS="$(node -p 'JSON.stringify({alice:process.env.LAB_TOKEN})')"
-npm run dev
+npm run build
+npm test
 ```
 
-ローカルのRustクライアントは現在のkubeconfigを使います。実習操作は選択中のクラスタに反映されます。トークンを設定しない場合も `GET /` と `GET /healthz` は利用できます。
+ログインはHTTPSのオリジン(`AUTH_ORIGIN`)と `__Host-` Cookieが前提です。手元でブラウザから試す場合は、HTTPSのトンネルなどを使ってください。`npm test` はGoogleとKubernetes APIを模擬して、ログインから実習の操作までを検証します。
+
+## 認証
+
+Googleアカウントでログインします。学園のアカウント(`@nnn.ed.jp`)だけが通ります。サーバー側で、IDトークンの署名、`email_verified`、`hd`、メールのドメインを検証します。
+
+| メソッド | パス | 動作 |
+| --- | --- | --- |
+| GET | `/api/auth/google` | Googleのログイン画面へ移動(認可コードフローとPKCE) |
+| GET | `/api/auth/google/callback` | Googleからの戻り先。検証に成功するとセッションCookieを発行 |
+| GET | `/api/auth/me` | ログイン中のプレイヤーID。未ログインは `401` |
+| POST | `/api/auth/logout` | ログアウト。`Origin` が `AUTH_ORIGIN` と一致する必要がある |
+
+- セッションは署名付きの `__Host-lab` Cookie(`HttpOnly`、`Secure`、`SameSite=Lax`、1時間)です。
+- プレイヤーIDはGoogleアカウントの `sub` のハッシュ(`g-` と40桁の16進)です。操作先の `player-<id>` はここから決まり、本文やURLからプレイヤー、Namespace、Podを指定することはできません。
+- `/api/lab` の書き込み(POST、PUT、DELETE)は、`Origin` が `AUTH_ORIGIN` と一致しないと `403` です。
+- `SCHOOL_EMAILS`(カンマ区切り)を設定すると、そのメールアドレスだけを許可します。**未設定なら `@nnn.ed.jp` の全アカウントが入れます。**
+- 設定が不足していると、`/api/auth/*` と `/api/lab` は `503` を返します。`GET /` と `GET /healthz` は影響を受けません。
 
 ## 実習API
 
-各リクエストに `Authorization: Bearer <自分のトークン>` を付けます。管理者がトークンごとに割り当てたプレイヤーIDから、操作先の `player-<id>` が決まります。本文やURLからプレイヤー、Namespace、Podを指定することはできません。
+ブラウザでログインしたあと、同じオリジンから呼び出します。
 
-以下の例は上の環境変数を設定したシェルで、サーバーの起動後に実行します。空の実習を作成し、子どもからルーター経由でサンタに絵本をリクエストします。
-
-```sh
-lab_api() {
-  curl -sS --fail-with-body -H "Authorization: Bearer $LAB_TOKEN" \
-    -H "Content-Type: application/json" "$@"
-}
-lab=http://localhost:3000/api/lab
-lab_api -X POST "$lab" -d '{"topology":{}}'
-lab_api -X POST "$lab/nodes" -d '{"type":"api","id":"santa","listenPort":9090}'
-lab_api -X POST "$lab/nodes" -d '{"type":"router","id":"north"}'
-lab_api -X POST "$lab/nodes" -d '{"type":"child","id":"yuki","target":"santa","wish":"絵本"}'
-lab_api -X POST "$lab/links" -d '{"id":"trunk","a":"north","b":"santa"}'
-lab_api -X POST "$lab/links" -d '{"id":"snow","a":"yuki","b":"north"}'
-lab_api "$lab"
+```js
+const lab = (path, method = "GET", body) =>
+  fetch("/api/lab" + path, {
+    method,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: body && JSON.stringify(body),
+  });
+// 空の実習を作成し、子どもからルーター経由でサンタに絵本をリクエストする
+await lab("", "POST", { topology: {} });
+await lab("/nodes", "POST", { type: "api", id: "santa", listenPort: 9090 });
+await lab("/nodes", "POST", { type: "router", id: "north" });
+await lab("/nodes", "POST", { type: "child", id: "yuki", target: "santa", wish: "絵本" });
+await lab("/links", "POST", { id: "trunk", a: "north", b: "santa" });
+await lab("/links", "POST", { id: "snow", a: "yuki", b: "north" });
+const state = await (await lab("")).json();
 ```
 
 | メソッド | パス | 動作 |
@@ -66,16 +81,21 @@ lab_api "$lab"
 
 既存のArgo CD構成ではAPIを `hackathon-12`、実習を `santa-lab-demo` に配置します。API専用ServiceAccountの `lab-api` には、実習Namespaceにある `networklabs` の取得・作成・更新・削除のみを付与しています。APIにPod操作やexec権限は不要です。
 
-プレイヤーIDからランダムなトークンへのJSONオブジェクトをSecretの `players` キーに登録します。IDは英小文字・数字・内部のハイフンで1〜48文字、トークンは英数字・ハイフン・アンダースコアで32〜128文字です。トークンは1人ずつ別に発行し、本人にだけ渡してください。トークン一覧をGitやフロントのビルドに含めないでください。
+Google Cloudの「OAuthクライアントID」(ウェブアプリケーション)の承認済みのリダイレクトURIに、`<AUTH_ORIGIN>/api/auth/google/callback` を登録します(例: `https://santa.ritzu.dev/api/auth/google/callback`)。
+
+認証情報はSecret `lab-google-auth` に登録します。Gitやチャットには載せず、クラスタに直接作成してください。
 
 ```sh
-# LAB_API_TOKENS に管理対象の全プレイヤーを設定してから実行
-printf '%s' "$LAB_API_TOKENS" | kubectl -n hackathon-12 create secret generic lab-api-tokens \
-  --from-file=players=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n hackathon-12 create secret generic lab-google-auth \
+  --from-literal=GOOGLE_CLIENT_ID='<クライアントID>' \
+  --from-literal=GOOGLE_CLIENT_SECRET='<クライアントシークレット>' \
+  --from-literal=SESSION_SECRET="$(openssl rand -hex 32)" \
+  --from-literal=AUTH_ORIGIN='https://santa.ritzu.dev' \
+  --from-literal=SCHOOL_EMAILS='a@nnn.ed.jp,b@nnn.ed.jp'   # 省略すると @nnn.ed.jp の全員
 kubectl -n hackathon-12 rollout restart deployment/api
 ```
 
-Secretの登録・更新後はAPIを再起動します。未設定やトークンの重複がある場合は実習APIを無効化します。外部からの利用にはHTTPSを使ってください。
+`SESSION_SECRET` は32文字以上です。変更すると、全員のセッションが無効になります。Secretの登録・更新後はAPIを再起動します。
 
 ## 開発時の確認
 
@@ -87,4 +107,4 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-`npm test` はテスト用のローカルHTTPサーバーでKubernetes APIを模擬し、HonoとRustクライアントを通して認証、プレイヤー間の分離、ノード・配線操作、更新競合、削除を検証します。
+`npm test` はテスト用のローカルHTTPサーバーでKubernetes APIを模擬し、Googleの認証も差し替えたうえで、HonoとRustクライアントを通してログイン、プレイヤー間の分離、ノード・配線操作、更新競合、削除を検証します。

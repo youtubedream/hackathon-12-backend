@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { timingSafeEqual } from "node:crypto";
+import type { auth } from "./auth.js";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -7,26 +7,9 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 type LabEnv = { Variables: { player: string } };
 type LabReply = { status: ContentfulStatusCode; body: Record<string, unknown> };
 
-function players(raw?: string) {
-  if (!raw) return [];
-  const parsed: unknown = JSON.parse(raw);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("invalid player configuration");
-  }
-  const seen = new Set<string>();
-  return Object.entries(parsed).map(([id, token]) => {
-    if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(id) || id.endsWith("-") ||
-        typeof token !== "string" || !/^[a-zA-Z0-9_-]{32,128}$/.test(token) || seen.has(token)) {
-      throw new Error("invalid or duplicate player credential");
-    }
-    seen.add(token);
-    return { id, token: Buffer.from(token) };
-  });
-}
-
 // Do not forward arbitrary CLI arguments, file paths or the credential table.
 function invoke(player: string, op: string, data: unknown): Promise<LabReply> {
-  const { LAB_API_TOKENS: _, ...env } = process.env;
+  const { GOOGLE_CLIENT_SECRET: _, SESSION_SECRET: __, SCHOOL_EMAILS: ___, ...env } = process.env;
   const bin = env.CONTROLLER_BIN ?? "./controller/target/debug/santa-controller";
   return new Promise((resolve, reject) => {
     const child = execFile(bin, ["request", player], {
@@ -46,28 +29,19 @@ function invoke(player: string, op: string, data: unknown): Promise<LabReply> {
   });
 }
 
-export function labRoutes() {
+export function labRoutes(login: ReturnType<typeof auth>) {
   const lab = new Hono<LabEnv>();
-  let credentials: ReturnType<typeof players> = [];
-  try {
-    credentials = players(process.env.LAB_API_TOKENS);
-  } catch {
-    console.error("Lab API disabled: invalid LAB_API_TOKENS");
-  }
   lab.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
-    if (!credentials.length || !process.env.LAB_NAMESPACE) {
+    if (!login.enabled || !process.env.LAB_NAMESPACE) {
       return c.json({ error: "lab API not configured" }, 503);
     }
-    const value = /^Bearer ([a-zA-Z0-9_-]{32,128})$/i.exec(c.req.header("Authorization") ?? "");
-    const supplied = Buffer.from(value?.[1] ?? "");
-    const player = credentials.find(({token}) =>
-      supplied.length === token.length && timingSafeEqual(supplied, token));
-    if (!player) {
-      c.header("WWW-Authenticate", "Bearer");
-      return c.json({ error: "unauthorized" }, 401);
+    const player = await login.player(c);
+    if (!player) return c.json({ error: "unauthorized" }, 401);
+    if (!["GET", "HEAD"].includes(c.req.method) && !login.sameOrigin(c)) {
+      return c.json({ error: "invalid origin" }, 403);
     }
-    c.set("player", player.id);
+    c.set("player", player);
     await next();
   });
   lab.use("*", bodyLimit({ maxSize: 64 * 1024,
