@@ -42,7 +42,14 @@ fn live_edits_allow_disconnected_hosts_and_cascade_wire_removal() {
         t.routes()[&("router".into(), alice)],
         t.links["uplink"].b.address
     );
+    let north = t.routes_for("north");
+    assert_eq!(
+        north[&t.links["api-lan"].a.address],
+        t.links["uplink"].a.address
+    );
+    assert!(!north.contains_key(&alice));
     t.routers.get_mut("north").unwrap().ipv4_forwarding = false;
+    assert!(t.routes_for("router").is_empty());
     assert!(!t.hops("alice").contains_key("api"));
     t.remove_node("north").unwrap();
     assert_eq!(t.links, Topology::demo().unwrap().links);
