@@ -1,0 +1,6 @@
+# All three nodes are control plane and also run workloads.
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+taints:
+  node-role.kubernetes.io/control-plane:
+    $patch: delete
