@@ -1,6 +1,6 @@
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates ethtool iproute2 tcpdump util-linux \
+    ca-certificates ethtool iproute2 nftables tcpdump util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 FROM rust:1.92-bookworm AS build

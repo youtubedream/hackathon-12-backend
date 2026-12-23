@@ -77,6 +77,34 @@ const state = await (await lab("")).json();
 - `401` は認証失敗、`404` は実習なし、`409` は作成済み、削除中、または更新競合です。競合したらGETで最新の構成を取得します。
 - `503` は設定不足、混雑、またはクラスタとの通信失敗です。タイムアウト時はGETで結果を確認してから再試行してください。
 
+### ゲームの設備を追加する
+
+[PR #20 の設備定義](https://github.com/youtubedream/hackathon-12/blob/7b0d61c7510393f0fe9d6a88a73e785df8301419/santa-network/equipment.js) に合わせて、子どもの家（`child`）、サンタ（`api`）、ルーター（`router`）に次の設備を組み合わせられます。
+
+| `type` | 設備 | 初期ポート数 |
+| --- | --- | --- |
+| `switch` | スイッチ | 8 |
+| `radio` | 無線基地局 | 加入者6、上流1 |
+| `firewall` | 透過型ファイアウォール | 2 |
+| `dns` | DNSサーバー | 1 |
+| `isp` | 通信会社の接続拠点（PoP） | 9 |
+| `olt` | 光回線の局側装置 | 10 |
+| `splitter` | 光スプリッタ | 加入者8、OLT側1 |
+| `ix` | インターネット交換点 | 6 |
+| `transit` | トランジット事業者 | 6 |
+
+上の例で `snow` のリンクを追加する代わりに次の操作をすると、子どもがDNSでサンタのIPを調べ、スイッチとルーター経由で手紙を送ります。
+
+```js
+await lab("/nodes", "POST", { type: "switch", id: "sw" });
+await lab("/nodes", "POST", { type: "dns", id: "names" });
+await lab("/links", "POST", { id: "uplink", a: "sw", b: "north" });
+await lab("/links", "POST", { id: "lookup", a: "names", b: "sw" });
+await lab("/links", "POST", { id: "snow", a: "yuki", b: "sw" });
+```
+
+GETとPUTでは追加設備を `topology.equipment` にIDと種類の組で格納します。上の例では `{"sw":"switch","names":"dns"}` です。空の場合は省略できます。既存3種類の格納形式は変わりません。[配線の制約と実習での再現範囲](controller/README.md#ゲームの設備と通信) も参照してください。既存環境で使う前にCRD、コントローラー、実習用Pod、APIのイメージを更新してください。
+
 ## Kubernetesへの設定
 
 既存のArgo CD構成ではAPIを `hackathon-12`、実習を `santa-lab-demo` に配置します。API専用ServiceAccountの `lab-api` には、実習Namespaceにある `networklabs` の取得・作成・更新・削除のみを付与しています。APIにPod操作やexec権限は不要です。

@@ -64,7 +64,20 @@ fn main() -> Result<()> {
         #[cfg(target_os = "linux")]
         Some(mode @ ("forward" | "block")) => forward::set(&next()?, mode == "forward")?,
         Some("api") => return nodes::api::serve(next()?.parse()?),
-        Some("child") => return nodes::child::send(next()?.parse()?, &next()?),
+        Some("dns") => return nodes::dns::serve(serde_json::from_str(&next()?)?),
+        Some("child") => {
+            let mut dst: std::net::SocketAddr = next()?.parse()?;
+            let wish = next()?;
+            if let Some(server) = args.next() {
+                let name = args.next().ok_or("missing DNS name")?;
+                let ip = nodes::dns::resolve(server.parse()?, &name)?;
+                if dst.ip() != ip {
+                    return Err("DNS answer does not match the configured API".into());
+                }
+                dst.set_ip(ip.into());
+            }
+            return nodes::child::send(dst, &wish);
+        }
         Some("expect-blocked") => return nodes::child::expect_blocked(next()?.parse()?),
         Some("ready") => {
             if desired()? != applied()?

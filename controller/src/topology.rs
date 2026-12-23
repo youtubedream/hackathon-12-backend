@@ -1,3 +1,4 @@
+use crate::equipment::Equipment;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -12,6 +13,8 @@ pub struct Topology {
     pub children: BTreeMap<String, ChildConfig>,
     pub routers: BTreeMap<String, RouterConfig>,
     pub apis: BTreeMap<String, ApiConfig>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub equipment: BTreeMap<String, Equipment>,
     pub links: BTreeMap<String, Link>,
 }
 
@@ -51,6 +54,20 @@ pub struct Link {
     pub b: InterfaceSpec,
     #[schemars(with = "i32", range(min = 1, max = 30))]
     pub prefix_length: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostRoute {
+    pub interface: String,
+    pub via: Option<Ipv4Addr>,
+}
+
+#[derive(Clone, Copy)]
+struct PathHop<'a> {
+    port: &'a InterfaceSpec,
+    gateway: Ipv4Addr,
+    distance: usize,
+    bridged: bool,
 }
 
 impl Link {
@@ -94,6 +111,7 @@ impl Topology {
             .keys()
             .chain(self.routers.keys())
             .chain(self.apis.keys())
+            .chain(self.equipment.keys())
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -138,7 +156,10 @@ impl Topology {
                     || !valid(&nic.name, 15)
                     || matches!(nic.name.as_str(), "lo" | "all" | "default")
                     || !ports.insert((&nic.node, &nic.name))
-                    || (!self.routers.contains_key(&nic.node) && !hosts.insert(&nic.node))
+                    || (self.bridge(&nic.node).is_some() && nic.name == "br0")
+                    || ((self.children.contains_key(&nic.node)
+                        || self.apis.contains_key(&nic.node))
+                        && !hosts.insert(&nic.node))
                 {
                     return Err(format!(
                         "invalid node or occupied interface {} on {id}",
@@ -155,7 +176,7 @@ impl Topology {
             }
             nets.push(link);
         }
-        Ok(())
+        self.validate_equipment()
     }
 
     pub fn neighbors<'a>(
@@ -168,45 +189,112 @@ impl Topology {
             .filter(move |(nic, _)| nic.node == id)
     }
 
-    // Shortest first hops, skipping disabled transit routers. BTreeMap order breaks ties.
-    pub fn hops(&self, source: &str) -> BTreeMap<String, (Ipv4Addr, usize)> {
+    // Walk the transparent part of each LAN before taking one IP hop.
+    // Return the real IP neighbor, never a reserved bridge-port address.
+    fn adjacent<'a>(&'a self, id: &'a str) -> Vec<(&'a InterfaceSpec, &'a InterfaceSpec, bool)> {
+        let mut peers = Vec::new();
+        for (port, first) in self.neighbors(id) {
+            let mut stack = vec![(id, first)];
+            let mut seen = BTreeSet::new();
+            while let Some((previous, incoming)) = stack.pop() {
+                let Some(kind) = self.bridge(&incoming.node) else {
+                    peers.push((port, incoming, first != incoming));
+                    continue;
+                };
+                if !seen.insert(&incoming.node) {
+                    continue;
+                }
+                for (out, next) in self.neighbors(&incoming.node) {
+                    if out != incoming
+                        && !(kind.subscriber(self, previous) && kind.subscriber(self, &next.node))
+                    {
+                        stack.push((&incoming.node, next));
+                    }
+                }
+            }
+        }
+        peers
+    }
+
+    fn paths<'a>(&'a self, source: &'a str) -> BTreeMap<String, PathHop<'a>> {
         let mut paths = BTreeMap::new();
-        let mut queue = VecDeque::from([(source.to_owned(), None, 0)]);
-        while let Some((node, first, count)) = queue.pop_front() {
-            for (_, next) in self.neighbors(&node) {
+        let mut queue = VecDeque::from([(source, None::<PathHop>)]);
+        while let Some((node, first)) = queue.pop_front() {
+            for (port, next, bridged) in self.adjacent(node) {
                 if next.node == source || paths.contains_key(&next.node) {
                     continue;
                 }
-                let via = first.unwrap_or(next.address);
-                paths.insert(next.node.clone(), (via, count + 1));
-                if self
-                    .routers
-                    .get(&next.node)
-                    .is_some_and(|r| r.ipv4_forwarding)
-                {
-                    queue.push_back((next.node.clone(), Some(via), count + 1));
+                let hop = match first {
+                    None => PathHop {
+                        port,
+                        gateway: next.address,
+                        distance: 1,
+                        bridged,
+                    },
+                    Some(hop) => PathHop {
+                        distance: hop.distance + 1,
+                        ..hop
+                    },
+                };
+                paths.insert(next.node.clone(), hop);
+                if self.forwarding(&next.node) {
+                    queue.push_back((&next.node, Some(hop)));
                 }
             }
         }
         paths
     }
 
-    pub fn routes_for(&self, router: &str) -> BTreeMap<Ipv4Addr, Ipv4Addr> {
+    pub fn hops(&self, source: &str) -> BTreeMap<String, (Ipv4Addr, usize)> {
+        self.paths(source)
+            .into_iter()
+            .map(|(id, hop)| (id, (hop.gateway, hop.distance)))
+            .collect()
+    }
+
+    // Direct physical links keep their connected subnet and host default route.
+    // On shared Ethernet, use /32 routes with explicit on-link neighbors so
+    // adding a subscriber never renumbers other subscribers or the router.
+    pub fn host_routes(&self, source: &str) -> BTreeMap<Ipv4Addr, HostRoute> {
         let mut result = BTreeMap::new();
-        for (id, (via, distance)) in self.hops(router) {
-            if distance > 1
-                && !self.routers.contains_key(&id)
-                && let Some((nic, _)) = self.neighbors(&id).next()
-            {
-                result.insert(nic.address, via);
-            }
+        for (id, hop) in self.paths(source) {
+            let (destination, via) = if hop.distance == 1 {
+                if !hop.bridged {
+                    continue; // Linux already added the connected subnet.
+                }
+                // Include gateway addresses themselves (e.g. for ICMP and
+                // reverse-path checks), not just hosts behind the gateway.
+                (hop.gateway, None)
+            } else {
+                if self.is_router(&id) || (!hop.bridged && !self.is_router(source)) {
+                    continue;
+                }
+                let Some((nic, _)) = self.neighbors(&id).next() else {
+                    continue;
+                };
+                (nic.address, Some(hop.gateway))
+            };
+            result.insert(
+                destination,
+                HostRoute {
+                    interface: hop.port.name.clone(),
+                    via,
+                },
+            );
         }
         result
     }
 
+    pub fn routes_for(&self, router: &str) -> BTreeMap<Ipv4Addr, Ipv4Addr> {
+        self.host_routes(router)
+            .into_iter()
+            .filter_map(|(addr, route)| Some((addr, route.via?)))
+            .collect()
+    }
+
     pub fn routes(&self) -> BTreeMap<(String, Ipv4Addr), Ipv4Addr> {
         let mut result = BTreeMap::new();
-        for router in self.routers.keys() {
+        for router in self.ids().filter(|id| self.is_router(id)) {
             for (addr, via) in self.routes_for(router) {
                 result.insert((router.clone(), addr), via);
             }
@@ -218,6 +306,7 @@ impl Topology {
         if self.children.remove(id).is_none()
             && self.routers.remove(id).is_none()
             && self.apis.remove(id).is_none()
+            && self.equipment.remove(id).is_none()
         {
             return Err(format!("unknown node {id}"));
         }

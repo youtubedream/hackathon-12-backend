@@ -1,8 +1,20 @@
 use crate::resources::NetworkLab;
 use kube::{Api, Client, api::PostParams};
+use santa_controller::equipment::Equipment;
 use santa_controller::topology::{ApiConfig, ChildConfig, RouterConfig, Topology};
 use serde::Deserialize;
 use std::{env, fs, path::Path};
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(crate) enum NewNode {
+    Base(BaseNode),
+    Device {
+        id: String,
+        #[serde(rename = "type")]
+        kind: Equipment,
+    },
+}
 
 #[derive(Deserialize)]
 #[serde(
@@ -11,7 +23,7 @@ use std::{env, fs, path::Path};
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
-pub(crate) enum NewNode {
+pub(crate) enum BaseNode {
     Child {
         id: String,
         target: String,
@@ -35,22 +47,32 @@ fn forward_by_default() -> bool {
 impl NewNode {
     pub fn add(self, graph: &mut Topology) -> Result<()> {
         let id = match &self {
-            Self::Child { id, .. } | Self::Router { id, .. } | Self::Api { id, .. } => id,
+            Self::Base(
+                BaseNode::Child { id, .. } | BaseNode::Router { id, .. } | BaseNode::Api { id, .. },
+            )
+            | Self::Device { id, .. } => id,
         };
         if graph.ids().any(|key| key == id) {
             return Err(format!("node {id} already exists").into());
         }
-        match self {
-            Self::Child { id, target, wish } => {
+        let node = match self {
+            Self::Device { id, kind } => {
+                graph.equipment.insert(id, kind);
+                return Ok(());
+            }
+            Self::Base(node) => node,
+        };
+        match node {
+            BaseNode::Child { id, target, wish } => {
                 graph.children.insert(id, ChildConfig { target, wish });
             }
-            Self::Router {
+            BaseNode::Router {
                 id,
                 ipv4_forwarding,
             } => {
                 graph.routers.insert(id, RouterConfig { ipv4_forwarding });
             }
-            Self::Api { id, listen_port } => {
+            BaseNode::Api { id, listen_port } => {
                 graph.apis.insert(id, ApiConfig { listen_port });
             }
         }
@@ -62,22 +84,27 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn edit(t: &mut Topology, args: &[String]) -> Result<()> {
     let parts: Vec<_> = args.iter().map(String::as_str).collect();
-    const HELP: &str = "expected show | add child ID TARGET WISH | add router ID | add api ID PORT | remove ID | connect LINK A B | disconnect LINK | apply FILE";
+    const HELP: &str = "expected show | add child ID TARGET WISH | add router ID | add api ID PORT | add switch|radio|firewall|dns|isp|olt|splitter|ix|transit ID | remove ID | connect LINK A B | disconnect LINK | apply FILE";
     match parts.as_slice() {
-        ["add", "child", id, target, wish] => NewNode::Child {
+        ["add", "child", id, target, wish] => NewNode::Base(BaseNode::Child {
             id: id.to_string(),
             target: target.to_string(),
             wish: wish.to_string(),
-        }
+        })
         .add(t)?,
-        ["add", "router", id] => NewNode::Router {
+        ["add", "router", id] => NewNode::Base(BaseNode::Router {
             id: id.to_string(),
             ipv4_forwarding: true,
-        }
+        })
         .add(t)?,
-        ["add", "api", id, port] => NewNode::Api {
+        ["add", "api", id, port] => NewNode::Base(BaseNode::Api {
             id: id.to_string(),
             listen_port: port.parse()?,
+        })
+        .add(t)?,
+        ["add", kind, id] => NewNode::Device {
+            id: id.to_string(),
+            kind: serde_json::from_value(serde_json::json!(kind)).map_err(|_| HELP)?,
         }
         .add(t)?,
         ["remove", id] => t.remove_node(id)?,

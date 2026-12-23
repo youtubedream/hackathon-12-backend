@@ -9,6 +9,7 @@ cid=
 cleanup() {
     if [ -n "$cid" ]; then docker stop --time 3 "$cid" >/dev/null || true; fi
     rm -f "$dir/topology.json" "$dir/expected" "$dir/observed" "$dir/update.json"
+    rm -f "$dir/delivery.json" "$dir/to-child.pcap" "$dir/to-api.pcap"
     rmdir "$dir"
 }
 trap cleanup EXIT
@@ -85,3 +86,53 @@ test "$(original)" = "$before"
 test "$(docker logs "$cid" 2>&1 | grep -c '^delivered child=yuki ')" = 1
 test "$(docker logs "$cid" 2>&1 | grep -c '^delivered child=child ')" = 1
 echo "OK: live links, role changes, API port, forwarding, single delivery, unchanged original namespaces"
+
+# Model two PoPs, first peering on an IX, then using an IP transit provider.
+# Only the two PoPs and server router consume TTL on the first path.
+check_delivery() {
+    for file in delivery.json to-child.pcap to-api.pcap; do
+        docker exec "$cid" cat "/run/santa/captures/$1/$file" > "$dir/$file"
+    done
+    python3 -c 'import json,sys; assert json.load(open(sys.argv[1]))["hops"] == int(sys.argv[2])' "$dir/delivery.json" "$2"
+    python3 tests/verify_capture.py "$dir"
+}
+edit add switch sw
+edit add firewall fw
+edit add dns resolver
+edit add isp east
+edit add isp west
+edit add ix exchange
+edit add radio tower
+edit add splitter split
+edit add olt pon
+edit add child ada api kite
+edit connect server router fw
+edit connect inspect fw sw
+edit connect names resolver sw
+edit connect edge sw east
+edit connect east-peer east exchange
+edit connect west-peer exchange west
+edit connect backhaul west pon
+edit connect fiber pon split
+edit connect station split tower
+edit connect wireless tower ada
+check_delivery ada 3
+gateway=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["links"]["backhaul"]["a"]["address"])' "$dir/topology.json")
+ada_pid=$(docker exec "$cid" cat /run/santa/ada.pid)
+docker exec "$cid" nsenter -t "$ada_pid" -n ip route get "$gateway" | grep -q "^$gateway dev eth0 "
+docker logs "$cid" 2>&1 | grep -q '^dns server=.* name=api.santa.test '
+docker exec "$cid" sh -ec '
+    nsenter -t "$(cat /run/santa/fw.pid)" -n nft list table bridge santa | grep -q "counter.*drop"
+    for n in sw fw exchange tower split pon; do
+        test -z "$(nsenter -t "$(cat /run/santa/$n.pid)" -n ip -4 -o addr show scope global)"
+    done'
+edit remove exchange
+edit add child kai api train
+edit connect home kai split
+docker exec "$cid" test ! -e /run/santa/captures/kai/delivery.json
+edit add transit carrier
+edit connect upstream-west west carrier
+edit connect upstream-east carrier east
+check_delivery kai 4
+test "$(original)" = "$before"
+echo "OK: DNS, transparent access and firewall, IX, rerouting via transit and verified TTL"
