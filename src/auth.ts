@@ -71,7 +71,7 @@ export function auth() {
       }
       const id = "g-" + createHash("sha256").update(claims.sub).digest("hex").slice(0, 40);
       await setSignedCookie(c, session, id + "." + (now()+3600), secret!, { ...options, maxAge: 3600 });
-      return c.redirect("/api/auth/me", 303);
+      return c.redirect("/", 303);
     } catch {
       return c.json({ error: "Google認証に失敗しました" }, 401);
     }
