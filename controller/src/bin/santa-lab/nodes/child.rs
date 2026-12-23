@@ -127,6 +127,26 @@ impl super::Node for Child {
             }))?,
         )?;
 
+        // One structured line per delivery. The API reads it back from the pod log.
+        let report = santa_controller::report::build(
+            &santa_controller::report::Delivery {
+                child: id,
+                target: &c.target,
+                wish: &c.wish,
+                child_address: s.address,
+                api_address: d.address,
+                port,
+                hops: (distance - 1) as u64,
+            },
+            &fs::read(dir.join("to-child.pcap"))?,
+            &fs::read(dir.join("to-api.pcap"))?,
+        )?;
+        println!(
+            "{}{}",
+            santa_controller::report::LOG_PREFIX,
+            serde_json::to_string(&report)?
+        );
+
         lab.deliveries.0.insert(id.to_owned(), c.clone());
         lab.deliveries.save()?;
         println!("delivered child={id} target={}", c.target);

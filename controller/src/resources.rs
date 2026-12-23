@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 pub const MANAGED: &str = "app.kubernetes.io/managed-by=santa-controller";
-const LAB: &str = "network.santa.dev/lab";
+pub(crate) const LAB: &str = "network.santa.dev/lab";
 
 #[derive(CustomResource, Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[kube(

@@ -33,6 +33,7 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
   });
   const dir = await mkdtemp(join(tmpdir(), "lab-api-"));
   const labs = new Map();
+  const podLogs = new Map<string, string>(); // lab UID -> lab pod log
   const base = "/apis/network.santa.dev/v1alpha1/namespaces/training/networklabs";
   let revision = 0;
   let requests = 0;
@@ -40,6 +41,18 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
   const server = createServer(async (req, res) => {
     requests++;
     const path = req.url!.split("?")[0];
+    const podsBase = "/api/v1/namespaces/training/pods";
+    if (req.method === "GET" && path === podsBase) {
+      // The Rust client finds the player's pod by the lab UID label.
+      const selector = new URL(req.url!, "http://x").searchParams.get("labelSelector");
+      const uid = selector?.replace("network.santa.dev/lab=", "") ?? "";
+      res.setHeader("Content-Type", "application/json");
+      return res.end(JSON.stringify({ kind: "PodList", apiVersion: "v1", metadata: {},
+        items: podLogs.has(uid) ? [{ metadata: { name: "pod-" + uid } }] : [] }));
+    }
+    if (req.method === "GET" && path.startsWith(podsBase + "/pod-") && path.endsWith("/log")) {
+      return res.end(podLogs.get(path.slice(podsBase.length + 5, -4)) ?? "");
+    }
     let raw = "";
     for await (const chunk of req) raw += chunk;
     const body = raw && JSON.parse(raw);
@@ -159,6 +172,30 @@ test("Hono and the Rust client manage only the caller's NetworkLab", async (t) =
   assert.equal(linked.topology.links.two.a.address, "10.80.0.5");
   assert.equal(linked.controllerStatus, null);
   assert.equal((await call("GET")).controllerStatus.phase, "Ready");
+
+  // Packet reports come from the player's own lab pod log.
+  const sample = (child: string, wish: string, ttl: number) => "report " + JSON.stringify({
+    child, target: "santa", wish, childAddress: "10.80.0.1", apiAddress: "192.168.1.10",
+    port: 9090, hops: 2,
+    packets: [{ capture: "to-api", t: 0.0005, src: "10.80.0.1", sport: 42424, dst: "192.168.1.10",
+      dport: 9090, flags: "PA", ttl, length: 182, checksumOk: true, http: "POST /letters HTTP/1.1" }],
+  });
+  const pending = await call("GET", "/report");
+  assert.deepEqual(pending.deliveries.map((d: any) => [d.child, d.state]), [["yuki", "pending"]]);
+  const aliceUid = labs.get(aliceName).metadata.uid;
+  const bobUid = labs.get(bobName).metadata.uid;
+  podLogs.set(bobUid, sample("yuki", "絵本", 99)); // never visible to alice
+  assert.equal((await call("GET", "/report")).deliveries[0].state, "pending");
+  podLogs.set(aliceUid, "noise\n" + sample("yuki", "絵本", 62) + "\nreport {broken\n");
+  const done = (await call("GET", "/report")).deliveries[0];
+  assert.deepEqual([done.state, done.hops, done.packets[0].ttl, done.packets[0].http],
+    ["delivered", 2, 62, "POST /letters HTTP/1.1"]);
+  assert.equal((await call("GET", "/report", undefined, alice)).controllerStatus.phase, "Ready");
+  // A report for an older wish no longer counts.
+  podLogs.set(aliceUid, sample("yuki", "old wish", 62));
+  assert.equal((await call("GET", "/report")).deliveries[0].state, "pending");
+  podLogs.set(aliceUid, sample("yuki", "絵本", 62));
+  await call("GET", "/report", undefined, "x".repeat(40), 401);
   await call("DELETE", "/links/two");
   const removed = await call("DELETE", "/nodes/north");
   assert.deepEqual(removed.topology.links, {});
